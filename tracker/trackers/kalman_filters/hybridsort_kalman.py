@@ -1,8 +1,8 @@
 from .base_kalman import BaseKalman
 import numpy as np 
-from copy import deepcopy
+from .ocsort_kalman import ObservationReUpdate
 
-class HybridSORTKalman(BaseKalman):
+class _HybridMotion(BaseKalman):
 
     def __init__(self, ):
         
@@ -20,9 +20,8 @@ class HybridSORTKalman(BaseKalman):
                        F=F, 
                        H=H)
         
-        # TODO check
         # give high uncertainty to the unobservable initial velocities
-        self.kf.R[2:, 2:] *= 10  # [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 10, 0], [0, 0, 0, 10]]
+        self.kf.R[2:, 2:] *= 10  # area, confidence, aspect ratio
         self.kf.P[5:, 5:] *= 1000
         self.kf.P *= 10 
         self.kf.Q[-1, -1] *= 0.01 # score
@@ -50,13 +49,5 @@ class HybridSORTKalman(BaseKalman):
         self.kf.predict()
 
 
-    def update(self, z):
-        """ update step
-        
-        Args:
-            z: observation x-y-s-a format
-        """
-        
-        self.kf.update(z)
-
-
+class HybridSORTKalman(ObservationReUpdate, _HybridMotion):
+    """Re-update the box and interpolate the confidence between detections."""

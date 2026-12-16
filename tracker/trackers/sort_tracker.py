@@ -12,6 +12,8 @@ from .matching import *
 from .basetracker import BaseTracker
 
 class SortTracker(BaseTracker):
+    default_motion = 'sort'
+
     def __init__(self, args, frame_rate=30):
         
         super().__init__(args, frame_rate=frame_rate)
@@ -21,7 +23,7 @@ class SortTracker(BaseTracker):
 
     def update(self, output_results, img, ori_img):
         """
-        output_results: processed detections (scale to original size) tlbr format
+        output_results: processed detections (scale to original size) tlwh format
         """
 
         self.frame_id += 1

@@ -22,6 +22,9 @@ from .camera_motion_compensation.cmc import GMC
 from .basetracker import BaseTracker
 
 class TrackTrackTracker(BaseTracker):
+    default_motion = 'tracktrack'
+    uses_low_scores = True
+
     def __init__(self, args, frame_rate=30):
         
         super().__init__(args, frame_rate=frame_rate)
@@ -76,12 +79,9 @@ class TrackTrackTracker(BaseTracker):
     def k_previous_obs(observations, cur_age, k):
         if len(observations) == 0:
             return [-1, -1, -1, -1, -1]
-        for i in range(k):
-            dt = k - i
-            if cur_age - dt in observations:
-                return observations[cur_age - dt]
-        max_age = max(observations.keys())
-        return observations[max_age]
+        if cur_age - k in observations:
+            return observations[cur_age - k]
+        return observations[max(observations)]
     
     def track_aware_initialization(self, new_dets, tracklets_not_removed):
         
@@ -141,7 +141,7 @@ class TrackTrackTracker(BaseTracker):
         bboxes = output_results[:, :4]
         categories = output_results[:, -1]
 
-        remain_inds = scores > self.args.conf_thresh
+        remain_inds = scores >= self.args.conf_thresh
         inds_low = scores > self.args.conf_thresh_low
         inds_high = scores < self.args.conf_thresh
 
@@ -160,7 +160,7 @@ class TrackTrackTracker(BaseTracker):
         bboxes_delete = output_results_delete[:, :4]
         categories_delete = output_results_delete[:, -1]
 
-        remain_inds = scores_delete > self.args.conf_thresh
+        remain_inds = scores_delete >= self.args.conf_thresh
 
         dets_delete = bboxes_delete[remain_inds]
         scores_delete = scores_delete[remain_inds]
@@ -210,13 +210,10 @@ class TrackTrackTracker(BaseTracker):
         tracklet_tracked_and_lost = BaseTracker.joint_tracklets(tracklet_tracked_and_lost, self.lost_tracklets)
         tracklet_new = [t for t in self.tracked_tracklets if t.state == TrackState.New]
 
-        # get velocities and historical observations of tracklet_tracked_and_lost
-        velocities = np.array(
-            [trk.get_velocity() for trk in tracklet_tracked_and_lost])  # (N, 4, 2)
-
-        # historical observations
-        k_observations = np.array(
-            [self.k_previous_obs(trk.observations, trk.age, self.delta_t) for trk in tracklet_tracked_and_lost])
+        # Camera motion compensation
+        warp = self.gmc.apply(ori_img, dets)
+        self.gmc.multi_gmc(tracklet_tracked_and_lost, warp)
+        self.gmc.multi_gmc(tracklet_new, warp)
 
         # Predict the current location with Kalman
         for tracklet in tracklet_tracked_and_lost:
@@ -224,10 +221,12 @@ class TrackTrackTracker(BaseTracker):
         for tracklet in tracklet_new:
             tracklet.predict()
 
-        # Camera motion compensation
-        warp = self.gmc.apply(ori_img, dets)
-        self.gmc.multi_gmc(tracklet_tracked_and_lost, warp)
-        self.gmc.multi_gmc(tracklet_new, warp)
+        velocities = np.array(
+            [trk.get_velocity() for trk in tracklet_tracked_and_lost])  # (N, 4, 2)
+
+        # historical observations
+        k_observations = np.array(
+            [self.k_previous_obs(trk.observations, trk.age, self.delta_t) for trk in tracklet_tracked_and_lost])
 
         # Associate
         detections_all = detections + detections_second + detections_delete
@@ -286,7 +285,7 @@ class TrackTrackTracker(BaseTracker):
         # update matched tracklets
         for itracked, idet in matches:
             track = tracklet_new[itracked]
-            det = detections[idet]
+            det = detections_left[idet]
             if track.state in [TrackState.Tracked, TrackState.New]:
                 track.update(det, self.frame_id)
                 activated_tracklets.append(track)

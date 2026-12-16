@@ -5,7 +5,8 @@ OC Sort
 import numpy as np
 from collections import deque
 from .basetrack import BaseTrack, TrackState
-from .tracklet import Tracklet, Tracklet_w_velocity
+from .tracklet import Tracklet_w_velocity
+from .kalman_filters.ocsort_kalman import OCSORTKalman
 from .matching import *
 
 # for reid
@@ -17,6 +18,9 @@ from .reid_models.engine import load_reid_model, crop_and_resize
 from .basetracker import BaseTracker
 
 class OCSortTracker(BaseTracker):
+    default_motion = 'ocsort'
+    uses_low_scores = True
+
     def __init__(self, args, frame_rate=30):
         
         super().__init__(args, frame_rate=frame_rate)
@@ -46,7 +50,7 @@ class OCSortTracker(BaseTracker):
 
     def update(self, output_results, img, ori_img):
         """
-        output_results: processed detections (scale to original size) tlbr format
+        output_results: processed detections (scale to original size) tlwh format
         """
 
         self.frame_id += 1
@@ -59,7 +63,7 @@ class OCSortTracker(BaseTracker):
         bboxes = output_results[:, :4]
         categories = output_results[:, -1]
 
-        remain_inds = scores > self.args.conf_thresh
+        remain_inds = scores >= self.args.conf_thresh
         inds_low = scores > self.args.conf_thresh_low
         inds_high = scores < self.args.conf_thresh
 
@@ -102,6 +106,10 @@ class OCSortTracker(BaseTracker):
         ''' Step 2: First association, Observation Centric Momentum'''
         tracklet_pool = BaseTracker.joint_tracklets(tracked_tracklets, self.lost_tracklets)
 
+        # Predict the current location with Kalman
+        for tracklet in tracklet_pool:
+            tracklet.predict()
+
         velocities = np.array(
             [trk.velocity if trk.velocity is not None else np.array((0, 0)) for trk in tracklet_pool])
         
@@ -112,10 +120,6 @@ class OCSortTracker(BaseTracker):
         k_observations = np.array(
             [self.k_previous_obs(trk.observations, trk.age, self.delta_t) for trk in tracklet_pool])
 
-
-        # Predict the current location with Kalman
-        for tracklet in tracklet_pool:
-            tracklet.predict()
 
         # Observation centric cost matrix and assignment
         if self.with_reid:
@@ -153,15 +157,17 @@ class OCSortTracker(BaseTracker):
         else:
             detections_second = []
 
-        r_tracked_tracklets = [tracklet_pool[i] for i in u_track if tracklet_pool[i].state == TrackState.Tracked]
+        r_tracked_tracklets = [tracklet_pool[i] for i in u_track]
 
         dists = 1. - iou_distance(r_tracked_tracklets, detections_second)
+        insufficient_overlap = dists < 0.3
         if self.with_reid:  # for low confidence detections, we also use reid and add directly
             # note that embedding_distance calculate the 1. - cosine, not cosine
             emb_dists = 1. - embedding_distance(r_tracked_tracklets, detections_second, metric='cosine')
             dists = dists + emb_dists
 
-        matches, u_track, u_detection_second = linear_assignment(-1 * dists, thresh=0.0)
+        dists[insufficient_overlap] = -1.0
+        matches, u_track, u_detection_second = linear_assignment(-dists, thresh=0.0)
         for itracked, idet in matches:
             track = r_tracked_tracklets[itracked]
             det = detections_second[idet]
@@ -180,7 +186,7 @@ class OCSortTracker(BaseTracker):
         dists = 1. - ious(atlbrs=[t.last_observation[: 4] for t in r_tracked_tracklets],  # parse bbox directly
                           btlbrs=[d.tlbr for d in r_detections])
 
-        matches, u_track, u_detection = linear_assignment(dists, thresh=0.5)
+        matches, u_track, u_detection = linear_assignment(dists, thresh=0.7)
 
         for itracked, idet in matches:
             track = r_tracked_tracklets[itracked]
@@ -195,6 +201,8 @@ class OCSortTracker(BaseTracker):
         # for tracks still failed, mark lost
         for it in u_track:
             track = r_tracked_tracklets[it]
+            if isinstance(track.kalman_filter, OCSORTKalman):
+                track.kalman_filter.update(None)
             if not track.state == TrackState.Lost:
                 track.mark_lost()
                 lost_tracklets.append(track)        

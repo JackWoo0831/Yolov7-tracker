@@ -17,6 +17,8 @@ from .reid_models.engine import load_reid_model, crop_and_resize
 from .basetracker import BaseTracker
 
 class ByteTracker(BaseTracker):
+    uses_low_scores = True
+
     def __init__(self, args, frame_rate=30):
         
         super().__init__(args, frame_rate=frame_rate)
@@ -34,7 +36,7 @@ class ByteTracker(BaseTracker):
 
     def update(self, output_results, img, ori_img):
         """
-        output_results: processed detections (scale to original size) tlbr format
+        output_results: processed detections (scale to original size) tlwh format
         """
 
         self.frame_id += 1
@@ -47,7 +49,7 @@ class ByteTracker(BaseTracker):
         bboxes = output_results[:, :4]
         categories = output_results[:, -1]
 
-        remain_inds = scores > self.args.conf_thresh
+        remain_inds = scores >= self.args.conf_thresh
         inds_low = scores > self.args.conf_thresh_low
         inds_high = scores < self.args.conf_thresh
 

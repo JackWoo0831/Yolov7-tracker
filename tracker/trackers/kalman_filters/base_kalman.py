@@ -1,6 +1,6 @@
 from filterpy.kalman import KalmanFilter
 import numpy as np 
-import scipy
+import scipy.linalg
 
 class BaseKalman:
 
@@ -22,13 +22,16 @@ class BaseKalman:
         if R.shape[0] > 0: self.kf.R = R 
 
     def initialize(self, observation):
-        return NotImplementedError
+        raise NotImplementedError
 
     def predict(self, ):
         self.kf.predict()
 
     def update(self, observation, **kwargs):
-        self.kf.update(observation, self.R, self.H)
+        self.kf.update(observation, **kwargs)
+
+    def measurement_noise(self):
+        return self.kf.R
 
     def get_state(self, ):
         return self.kf.x
@@ -55,9 +58,10 @@ class BaseKalman:
         """
         
         # map state space to measurement space
-        mean = self.kf.x.copy()
-        mean = np.dot(self.kf.H, mean)
-        covariance = np.linalg.multi_dot((self.kf.H, self.kf.P, self.kf.H.T))
+        if np.size(measurements) == 0:
+            return np.empty(0)
+        mean = self.kf.H @ self.kf.x.reshape(-1)
+        covariance = self.kf.H @ self.kf.P @ self.kf.H.T + self.measurement_noise()
 
         if only_position:
             mean, covariance = mean[:2], covariance[:2, :2]

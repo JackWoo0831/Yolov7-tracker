@@ -101,7 +101,7 @@ def get_args():
     parser.add_argument('--reid', action='store_true', help='enable reid model, work in bot, byte, ocsort and hybridsort')
     parser.add_argument('--reid_model', type=str, default='osnet_x0_25', help='osnet or deppsort')
 
-    parser.add_argument('--kalman_format', type=str, default='default', help='use what kind of Kalman, sort, deepsort, byte, etc.')
+    parser.add_argument('--kalman_format', type=str, default='default', help='motion model (default selects the tracker-specific model)')
     parser.add_argument('--img_size', type=int, default=1280, help='image size, [h, w]')
     parser.add_argument('--reid_crop_size', type=int, default=[128, 64], nargs='+', help='crop size in reid model, [h, w]')
 
@@ -251,6 +251,9 @@ def main(args):
     dataset = DemoDataset(file_name=args.obj, img_size=model_img_size, model=args.detector, stride=stride, )
     data_loader = torch.utils.data.DataLoader(dataset, batch_size=1, shuffle=False)
 
+    if args.tracker == 'ucmctrack':
+        sequence = os.path.splitext(os.path.basename(os.path.normpath(args.obj)))[0]
+        args.cam_param_file = os.path.join(args.camera_parameter_folder, sequence + '.txt')
     tracker = TRACKER_DICT[args.tracker](args, )
 
     process_bar = enumerate(data_loader)
@@ -273,17 +276,17 @@ def main(args):
         # get detector output 
         with torch.no_grad():
             if 'ultra' in args.detector:
-                    output = model.predict(img, conf=args.conf_thresh, iou=args.nms_thresh, verbose=False)
+                output = model.predict(img, conf=tracker.detector_thresh, iou=args.nms_thresh, verbose=False)
             else:
                 output = model(img)
 
         # postprocess output to original scales
         if args.detector == 'yolox':
-            output = postprocess_yolox(output, args.num_classes, conf_thresh=args.conf_thresh, 
-                                        img=img, ori_img=ori_img)
+            output = postprocess_yolox(output, args.num_classes, conf_thresh=tracker.detector_thresh,
+                                        img=img, ori_img=ori_img, nms_thresh=args.nms_thresh)
 
         elif args.detector == 'yolov7':
-            output = postprocess_yolov7(output, args.conf_thresh, args.nms_thresh, img.shape[2:], ori_img.shape)
+            output = postprocess_yolov7(output, tracker.detector_thresh, args.nms_thresh, img.shape[2:], ori_img.shape)
 
         elif 'ultra' in args.detector:
             output = postprocess_ultralytics(output)

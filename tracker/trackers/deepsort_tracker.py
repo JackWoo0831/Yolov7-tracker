@@ -37,7 +37,7 @@ class DeepSortTracker(BaseTracker):
     
     def update(self, output_results, img, ori_img):
         """
-        output_results: processed detections (scale to original size) tlbr format
+        output_results: processed detections (scale to original size) tlwh format
         """
 
         self.frame_id += 1
@@ -81,12 +81,13 @@ class DeepSortTracker(BaseTracker):
 
         # Predict the current location with Kalman
         for tracklet in tracklet_pool:
-            tracklet.predict()
+            # DeepSORT keeps height velocity for lost tracks, unlike ByteTrack.
+            tracklet.predict(keep_velocity=True)
 
 
         matches, u_track, u_detection = matching_cascade(distance_metric=self.gated_metric, 
                                                          matching_thresh=0.9, 
-                                                         cascade_depth=30, 
+                                                         cascade_depth=self.max_time_lost,
                                                          tracks=tracklet_pool, 
                                                          detections=detections
                                                          )
@@ -190,11 +191,13 @@ class DeepSortTracker(BaseTracker):
         """
         gating_dim = 2 if only_position else 4
         gating_threshold = chi2inv95[gating_dim]
-        measurements = np.asarray([Tracklet.tlwh_to_xyah(det.tlwh) for det in dets])  # (len(dets), 4)
+        if cost_matrix.size == 0:
+            return cost_matrix
+        measurements = np.asarray([tracks[0].convert_func(det.tlwh) for det in dets])
 
         cost_matrix[cost_matrix > max_apperance_thresh] = gated_cost
         for row, track in enumerate(tracks):
-            gating_distance = track.kalman_filter.gating_distance(measurements, )
+            gating_distance = track.kalman_filter.gating_distance(measurements, only_position=only_position)
             cost_matrix[row, gating_distance > gating_threshold] = gated_cost
         return cost_matrix
     

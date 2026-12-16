@@ -102,7 +102,7 @@ def get_args():
     parser.add_argument('--reid', action='store_true', help='enable reid model, work in bot, byte, ocsort and hybridsort')
     parser.add_argument('--reid_model', type=str, default='osnet_x0_25', help='osnet or deppsort')
 
-    parser.add_argument('--kalman_format', type=str, default='default', help='use what kind of Kalman, sort, deepsort, byte, etc.')
+    parser.add_argument('--kalman_format', type=str, default='default', help='motion model (default selects the tracker-specific model)')
     parser.add_argument('--img_size', type=int, default=1280, help='image size, [h, w]')
     parser.add_argument('--reid_crop_size', type=int, default=[128, 64], nargs='+', help='crop size in reid model, [h, w]')
     
@@ -303,17 +303,17 @@ def main(args, dataset_cfgs):
             # get detector output 
             with torch.no_grad():
                 if 'ultra' in args.detector:
-                    output = model.predict(img, conf=args.conf_thresh, iou=args.nms_thresh, verbose=False)
+                    output = model.predict(img, conf=tracker.detector_thresh, iou=args.nms_thresh, verbose=False)
                 else:
                     output = model(img)
 
             # postprocess output to original scales
             if args.detector == 'yolox':
-                output = postprocess_yolox(output, len(dataset_cfgs['CATEGORY_NAMES']), conf_thresh=args.conf_thresh, 
-                                           img=img, ori_img=ori_img)
+                output = postprocess_yolox(output, len(dataset_cfgs['CATEGORY_NAMES']), conf_thresh=tracker.detector_thresh,
+                                           img=img, ori_img=ori_img, nms_thresh=args.nms_thresh)
 
             elif args.detector == 'yolov7':
-                output = postprocess_yolov7(output, args.conf_thresh, args.nms_thresh, img.shape[2:], ori_img.shape)
+                output = postprocess_yolov7(output, tracker.detector_thresh, args.nms_thresh, img.shape[2:], ori_img.shape)
 
             elif 'ultra' in args.detector:
                 output = postprocess_ultralytics(output)
@@ -357,7 +357,7 @@ def main(args, dataset_cfgs):
                      results=results)
         
         # show the fps
-        seq_fps.append(frame_idx / timer.total_time)
+        seq_fps.append(timer.calls / timer.total_time if timer.total_time else 0.0)
         logger.info(f'fps of seq {seq}: {seq_fps[-1]}')
         timer.clear()
         

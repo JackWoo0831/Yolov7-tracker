@@ -10,6 +10,9 @@ from .reid_models.engine import crop_and_resize
 from .matching import iou_distance
 
 class BaseTracker(object):
+    default_motion = 'byte'
+    uses_low_scores = False
+
     def __init__(self, args, frame_rate=30):
 
         self.tracked_tracklets = []  # list[Tracklet]
@@ -23,7 +26,9 @@ class BaseTracker(object):
         self.buffer_size = int(frame_rate / 30.0 * args.track_buffer)
         self.max_time_lost = self.buffer_size
 
-        self.motion = args.kalman_format
+        self.motion = self.default_motion if args.kalman_format == 'default' else args.kalman_format
+        self.detector_thresh = (min(args.conf_thresh_low, args.conf_thresh)
+                                if self.uses_low_scores else args.conf_thresh)
 
     def update(self, output_results, img, ori_img):
         raise NotImplementedError
@@ -54,7 +59,7 @@ class BaseTracker(object):
         self.tracked_tracklets = BaseTracker.joint_tracklets(self.tracked_tracklets, refind_tracklets)
         self.lost_tracklets = BaseTracker.sub_tracklets(self.lost_tracklets, self.tracked_tracklets)
         self.lost_tracklets.extend(lost_tracklets)
-        self.lost_tracklets = BaseTracker.sub_tracklets(self.lost_tracklets, self.removed_tracklets)
+        self.lost_tracklets = BaseTracker.sub_tracklets(self.lost_tracklets, removed_tracklets)
         self.removed_tracklets.extend(removed_tracklets)
         self.tracked_tracklets, self.lost_tracklets = BaseTracker.remove_duplicate_tracklets(self.tracked_tracklets, self.lost_tracklets)
 

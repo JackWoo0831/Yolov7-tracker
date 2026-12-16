@@ -4,7 +4,7 @@ UCMC Track
 
 import os 
 import numpy as np
-from collections import deque
+from functools import partial
 from .basetrack import BaseTrack, TrackState
 from .tracklet import Tracklet_w_UCMC
 from .matching import *
@@ -13,6 +13,9 @@ from .matching import *
 from .basetracker import BaseTracker
 
 class UCMCTracker(BaseTracker):
+    default_motion = 'ucmc'
+    uses_low_scores = True
+
     def __init__(self, args, frame_rate=30):
         
         super().__init__(args, frame_rate=frame_rate)
@@ -33,10 +36,9 @@ class UCMCTracker(BaseTracker):
         A[:, 2] = KiKo[:, 2] * z0 + KiKo[:, 3]
         InvA = np.linalg.inv(A)
 
-        # Set in class `Tracklet_w_UCMC`
-        Tracklet_w_UCMC.KiKo = KiKo
-        Tracklet_w_UCMC.A = A 
-        Tracklet_w_UCMC.InvA = InvA
+        # Calibration and sampling interval belong to the individual camera.
+        self.new_track = partial(Tracklet_w_UCMC, motion=self.motion, projection=A,
+                                 inverse=InvA, dt=1.0 / frame_rate)
 
         # once init, clear all trackid count to avoid large id
         BaseTrack.clear_count()
@@ -88,7 +90,7 @@ class UCMCTracker(BaseTracker):
 
     def update(self, output_results, img, ori_img):
         """
-        output_results: processed detections (scale to original size) tlbr format
+        output_results: processed detections (scale to original size) tlwh format
         """
 
         self.frame_id += 1
@@ -101,7 +103,7 @@ class UCMCTracker(BaseTracker):
         bboxes = output_results[:, :4]
         categories = output_results[:, -1]
 
-        remain_inds = scores > self.args.conf_thresh
+        remain_inds = scores >= self.args.conf_thresh
         inds_low = scores > self.args.conf_thresh_low
         inds_high = scores < self.args.conf_thresh
 
@@ -117,7 +119,7 @@ class UCMCTracker(BaseTracker):
 
         if len(dets) > 0:
             '''Detections'''
-            detections = [Tracklet_w_UCMC(tlwh, s, cate, motion=self.motion) for
+            detections = [self.new_track(tlwh, s, cate) for
                           (tlwh, s, cate) in zip(dets, scores_keep, cates)]
         else:
             detections = []
@@ -166,7 +168,7 @@ class UCMCTracker(BaseTracker):
         # association the untrack to the low score detections
         if len(dets_second) > 0:
             '''Detections'''
-            detections_second = [Tracklet_w_UCMC(tlwh, s, cate, motion=self.motion) for
+            detections_second = [self.new_track(tlwh, s, cate) for
                           (tlwh, s, cate) in zip(dets_second, scores_second, cates_second)]
         else:
             detections_second = []

@@ -1,7 +1,5 @@
-from numpy.core.multiarray import zeros as zeros
 from .base_kalman import BaseKalman
 import numpy as np 
-from copy import deepcopy
 
 class SORTKalman(BaseKalman):
 
@@ -25,7 +23,6 @@ class SORTKalman(BaseKalman):
                        F=F, 
                        H=H)
         
-        # TODO check
         # give high uncertainty to the unobservable initial velocities
         self.kf.R[2:, 2:] *= 10  # [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 10, 0], [0, 0, 0, 10]]
         self.kf.P[4:, 4:] *= 1000
@@ -33,10 +30,6 @@ class SORTKalman(BaseKalman):
         self.kf.Q[-1, -1] *= 0.01 
         self.kf.Q[4:, 4:] *= 0.01 
 
-        # keep all observations 
-        self.history_obs = []
-        self.attr_saved = None
-        self.observed = False 
     
     def initialize(self, observation):
         """

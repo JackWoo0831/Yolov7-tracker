@@ -19,6 +19,8 @@ from .reid_models.engine import load_reid_model, crop_and_resize, select_device
 from .basetracker import BaseTracker
 
 class StrongSortTracker(BaseTracker):
+    default_motion = 'strongsort'
+
 
     def __init__(self, args, frame_rate=30):
         
@@ -42,7 +44,7 @@ class StrongSortTracker(BaseTracker):
     
     def update(self, output_results, img, ori_img):
         """
-        output_results: processed detections (scale to original size) tlbr format
+        output_results: processed detections (scale to original size) tlwh format
         """
 
         self.frame_id += 1
@@ -192,11 +194,13 @@ class StrongSortTracker(BaseTracker):
         """
         gating_dim = 2 if only_position else 4
         gating_threshold = chi2inv95[gating_dim]
-        measurements = np.asarray([Tracklet.tlwh_to_xyah(det.tlwh) for det in dets])  # (len(dets), 4)
+        if cost_matrix.size == 0:
+            return cost_matrix
+        measurements = np.asarray([tracks[0].convert_func(det.tlwh) for det in dets])
 
         cost_matrix[cost_matrix > max_apperance_thresh] = gated_cost
         for row, track in enumerate(tracks):
-            gating_distance = track.kalman_filter.gating_distance(measurements, )
+            gating_distance = track.kalman_filter.gating_distance(measurements, only_position=only_position)
             cost_matrix[row, gating_distance > gating_threshold] = gated_cost
 
             cost_matrix[row] = self.lambda_ * cost_matrix[row] + (1 - self.lambda_) *  gating_distance

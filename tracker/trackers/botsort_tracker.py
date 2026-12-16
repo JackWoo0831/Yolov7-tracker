@@ -21,6 +21,9 @@ from .camera_motion_compensation.cmc import GMC
 from .basetracker import BaseTracker
 
 class BotTracker(BaseTracker):
+    default_motion = 'bot'
+    uses_low_scores = True
+
     def __init__(self, args, frame_rate=30):
 
         super().__init__(args, frame_rate=frame_rate)
@@ -54,7 +57,7 @@ class BotTracker(BaseTracker):
         bboxes = output_results[:, :4]
         categories = output_results[:, -1]
 
-        remain_inds = scores > self.args.conf_thresh
+        remain_inds = scores >= self.args.conf_thresh
         inds_low = scores > self.args.conf_thresh_low
         inds_high = scores < self.args.conf_thresh
 

@@ -1,7 +1,6 @@
 import cv2
 import numpy as np 
 import copy 
-import matplotlib.pyplot as plt
 
 """GMC Module"""
 class GMC:
@@ -94,11 +93,12 @@ class GMC:
             return H
 
         # Run the ECC algorithm. The results are stored in warp_matrix.
-        # (cc, H) = cv2.findTransformECC(self.prevFrame, frame, H, self.warp_mode, self.criteria)
         try:
-            (cc, H) = cv2.findTransformECC(self.prevFrame, frame, H, self.warp_mode, self.criteria, None, 1)
-        except:
-            print('Warning: find transform failed. Set warp as identity')
+            _, H = cv2.findTransformECC(self.prevFrame, frame, H, self.warp_mode, self.criteria, None, 3)
+            H[:, 2] *= self.downscale
+        except cv2.error:
+            H = np.eye(2, 3, dtype=np.float32)
+        self.prevFrame = frame.copy()
 
         return H
 
@@ -122,7 +122,9 @@ class GMC:
         mask[int(0.02 * height): int(0.98 * height), int(0.02 * width): int(0.98 * width)] = 255
         if detections is not None:
             for det in detections:
-                tlbr = (det[:4] / self.downscale).astype(np.int_)
+                tlbr = det[:4].copy()
+                tlbr[2:] += tlbr[:2]
+                tlbr = np.maximum(0, tlbr / self.downscale).astype(int)
                 mask[tlbr[1]:tlbr[3], tlbr[0]:tlbr[2]] = 0
 
         keypoints = self.detector.detect(frame, mask)
@@ -143,7 +145,9 @@ class GMC:
             return H
 
         # Match descriptors.
-        knnMatches = self.matcher.knnMatch(self.prevDescriptors, descriptors, 2)
+        knnMatches = []
+        if self.prevDescriptors is not None and descriptors is not None and len(descriptors) >= 2:
+            knnMatches = self.matcher.knnMatch(self.prevDescriptors, descriptors, 2)
 
         # Filtered matches based on smallest spatial distance
         matches = []
@@ -160,7 +164,10 @@ class GMC:
 
             return H
 
-        for m, n in knnMatches:
+        for pair in knnMatches:
+            if len(pair) < 2:
+                continue
+            m, n = pair
             if m.distance < 0.9 * n.distance:
                 prevKeyPointLocation = self.prevKeyPoints[m.queryIdx].pt
                 currKeyPointLocation = keypoints[m.trainIdx].pt
@@ -173,10 +180,17 @@ class GMC:
                     spatialDistances.append(spatialDistance)
                     matches.append(m)
 
+        spatialDistances = np.asarray(spatialDistances).reshape(-1, 2)
+        if not len(spatialDistances):
+            self.prevFrame = frame.copy()
+            self.prevKeyPoints = copy.copy(keypoints)
+            self.prevDescriptors = copy.copy(descriptors)
+            return H
+
         meanSpatialDistances = np.mean(spatialDistances, 0)
         stdSpatialDistances = np.std(spatialDistances, 0)
 
-        inliesrs = (spatialDistances - meanSpatialDistances) < 2.5 * stdSpatialDistances
+        inliesrs = np.abs(spatialDistances - meanSpatialDistances) <= 2.5 * stdSpatialDistances
 
         goodMatches = []
         prevPoints = []
@@ -206,13 +220,16 @@ class GMC:
                 matches_img = cv2.circle(matches_img, prev_pt, 2, tuple(color), -1)
                 matches_img = cv2.circle(matches_img, curr_pt, 2, tuple(color), -1)
 
+            import matplotlib.pyplot as plt
             plt.figure()
             plt.imshow(matches_img)
             plt.show()
 
         # Find rigid matrix
-        if (np.size(prevPoints, 0) > 4) and (np.size(prevPoints, 0) == np.size(prevPoints, 0)):
-            H, inliesrs = cv2.estimateAffinePartial2D(prevPoints, currPoints, cv2.RANSAC)
+        if len(prevPoints) > 4:
+            H, _ = cv2.estimateAffinePartial2D(prevPoints, currPoints, method=cv2.RANSAC)
+            if H is None:
+                H = np.eye(2, 3)
 
             # Handle downscale
             if self.downscale > 1.0:
@@ -231,7 +248,7 @@ class GMC:
     def applyFile(self, raw_frame, detections=None):
         line = self.gmcFile.readline()
         tokens = line.split("\t")
-        H = np.eye(2, 3, dtype=np.float_)
+        H = np.eye(2, 3, dtype=float)
         H[0, 0] = float(tokens[1])
         H[0, 1] = float(tokens[2])
         H[0, 2] = float(tokens[3])

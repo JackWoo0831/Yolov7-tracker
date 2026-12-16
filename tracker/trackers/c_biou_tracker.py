@@ -21,7 +21,7 @@ class C_BIoUTracker(BaseTracker):
 
     def update(self, output_results, img, ori_img):
         """
-        output_results: processed detections (scale to original size) tlbr format
+        output_results: processed detections (scale to original size) tlwh format
         """
 
         self.frame_id += 1

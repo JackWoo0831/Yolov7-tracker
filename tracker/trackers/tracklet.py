@@ -8,6 +8,7 @@ from collections import deque
 from .basetrack import BaseTrack, TrackState 
 from .kalman_filters.bytetrack_kalman import ByteKalman
 from .kalman_filters.botsort_kalman import BotKalman
+from .kalman_filters.tracktrack_kalman import TrackTrackKalman
 from .kalman_filters.ocsort_kalman import OCSORTKalman
 from .kalman_filters.sort_kalman import SORTKalman
 from .kalman_filters.strongsort_kalman import NSAKalman
@@ -17,6 +18,7 @@ from .kalman_filters.hybridsort_kalman import HybridSORTKalman
 MOTION_MODEL_DICT = {
     'sort': SORTKalman, 
     'byte': ByteKalman, 
+    'tracktrack': TrackTrackKalman,
     'bot': BotKalman, 
     'ocsort': OCSORTKalman, 
     'strongsort': NSAKalman,
@@ -27,6 +29,7 @@ MOTION_MODEL_DICT = {
 STATE_CONVERT_DICT = {
     'sort': 'xysa', 
     'byte': 'xyah', 
+    'tracktrack': 'xywh',
     'bot': 'xywh', 
     'ocsort': 'xysa', 
     'strongsort': 'xyah',
@@ -53,8 +56,8 @@ class Tracklet(BaseTrack):
         # init kalman
         self.kalman_filter.initialize(self.convert_func(self._tlwh))
 
-    def predict(self):
-        self.kalman_filter.predict(is_activated=self.state == TrackState.Tracked)
+    def predict(self, keep_velocity=False):
+        self.kalman_filter.predict(is_activated=keep_velocity or self.state == TrackState.Tracked)
         self.time_since_update += 1
 
     def activate(self, frame_id):
@@ -68,17 +71,10 @@ class Tracklet(BaseTrack):
 
 
     def re_activate(self, new_track, frame_id, new_id=False):
-        self.frame_id = frame_id
-        
-        # TODO different convert
-        self.kalman_filter.update(self.convert_func(new_track.tlwh))
-
-        self.state = TrackState.Tracked
-        self.is_activated = True
-        
+        # Refresh the same observation, feature and age state as a normal match.
+        self.update(new_track, frame_id)
         if new_id:
             self.track_id = self.next_id()
-        self.score = new_track.score
 
     def update(self, new_track, frame_id):
         self.frame_id = frame_id
@@ -154,24 +150,6 @@ class Tracklet_w_reid(Tracklet):
         self.features.append(feat)
         self.smooth_feat /= np.linalg.norm(self.smooth_feat)
 
-    def re_activate(self, new_track, frame_id, new_id=False):
-        
-        # TODO different convert
-        if isinstance(self.kalman_filter, NSAKalman):
-            self.kalman_filter.update(self.convert_func(new_track.tlwh), new_track.score)
-        else:
-            self.kalman_filter.update(self.convert_func(new_track.tlwh))
-
-        if new_track.curr_feat is not None:
-            self.update_features(new_track.curr_feat)
-
-        self.state = TrackState.Tracked
-        self.is_activated = True
-        self.frame_id = frame_id
-        if new_id:
-            self.track_id = self.next_id()
-        self.score = new_track.score
-
     def update(self, new_track, frame_id):
         self.frame_id = frame_id
 
@@ -187,7 +165,7 @@ class Tracklet_w_reid(Tracklet):
         self.is_activated = True
 
 
-        if new_track.curr_feat is not None:
+        if getattr(new_track, 'curr_feat', None) is not None:
             self.update_features(new_track.curr_feat)
 
         self.time_since_update = 0
@@ -237,11 +215,8 @@ class Tracklet_w_velocity(Tracklet):
 
     @property
     def tlwh(self):
-        """
-        NOTE: note that for OC Sort, when querying tlwh, instead of returning the kalman state, 
-        directly return the last observation (so is called observation-centric)
-        """
-        if self.last_observation.sum() < 0:  # no last observation
+        """Use the last observation for output and the prediction for association."""
+        if self.time_since_update or self.last_observation[4] < 0:
             return self.__getattribute__(STATE_CONVERT_DICT[self.motion] + '_to_tlwh')()
         
         return self.tlbr_to_tlwh(self.last_observation[: 4])
@@ -275,7 +250,7 @@ class Tracklet_w_velocity(Tracklet):
         # update velocity and history buffer
         new_tlbr = self.tlwh_to_tlbr(new_tlwh)
 
-        if self.last_observation.sum() >= 0:  # exists previous observation
+        if self.last_observation[4] >= 0:  # exists previous observation
             previous_box = None
             for dt in range(self.delta_t, 0, -1):  # from old to new
                 if self.age - dt in self.observations:
@@ -284,7 +259,7 @@ class Tracklet_w_velocity(Tracklet):
             if previous_box is None:
                 previous_box = self.last_observation
             """
-                Estimate the track speed direction with observations \Delta t steps away
+                Estimate the track speed direction with observations delta_t steps away
             """
             self.velocity = self.speed_direction(previous_box, new_tlbr)
 
@@ -294,8 +269,8 @@ class Tracklet_w_velocity(Tracklet):
         self.history_observations.append(new_observation)
 
         # update reid features
-        if self.curr_feat is not None:
-            self.update_features(self.curr_feat, alpha=new_track.dynamic_alpha)
+        if new_track.curr_feat is not None:
+            self.update_features(new_track.curr_feat, alpha=new_track.dynamic_alpha)
 
 
 class Tracklet_w_velocity_four_corner(Tracklet):
@@ -345,7 +320,7 @@ class Tracklet_w_velocity_four_corner(Tracklet):
         # NOTE: important: in TrackTrack, the tracklet will be initial as TrackState.New 
         # and will be TrackState.Tracked until have self.state_tracked_min_len history observations
         self.enable_state_new = enable_state_new
-        self.state_tracked_min_len = 2  # default 3 in tracktrack paper
+        self.state_tracked_min_len = 3
 
     def update_features(self, feat, alpha=0.95):
         '''
@@ -362,11 +337,8 @@ class Tracklet_w_velocity_four_corner(Tracklet):
 
     @property
     def tlwh(self):
-        """
-        NOTE: note that for Hybrid Sort, same as OC Sort, when querying tlwh, instead of returning the kalman state, 
-        directly return the last observation 
-        """
-        if self.last_observation.sum() < 0:  # no last observation
+        """HybridSORT reports observations. TrackTrack uses the KF box throughout."""
+        if self.enable_state_new or self.time_since_update or self.last_observation[4] < 0:
             return self.__getattribute__(STATE_CONVERT_DICT[self.motion] + '_to_tlwh')()
         
         return self.tlbr_to_tlwh(self.last_observation[: 4])
@@ -391,11 +363,10 @@ class Tracklet_w_velocity_four_corner(Tracklet):
         self.age += 1
         self.time_since_update += 1
 
-        # update score with linear model
-        if not self.prev_score:
-            self.score = np.clip(self.score, 0.1, self.score_thresh)
-        else:
-            self.score = np.clip(self.score + (self.score - self.prev_score), 0.1, self.score_thresh)
+    @property
+    def predicted_score(self):
+        score = self.score if self.prev_score is None else 2 * self.score - self.prev_score
+        return np.clip(score, 0.1, self.score_thresh) if self.is_hybridsort_kalman else score
 
     def update(self, new_track, frame_id):
         self.frame_id = frame_id
@@ -405,7 +376,10 @@ class Tracklet_w_velocity_four_corner(Tracklet):
         self.score = new_track.score
 
         update_measurement = np.r_[new_tlwh, new_track.score] if self.is_hybridsort_kalman else new_tlwh
-        self.kalman_filter.update(self.convert_func(update_measurement))
+        if isinstance(self.kalman_filter, TrackTrackKalman):
+            self.kalman_filter.update(self.convert_func(update_measurement), new_track.score)
+        else:
+            self.kalman_filter.update(self.convert_func(update_measurement))
 
         self.is_activated = True
         self.time_since_update = 0
@@ -413,27 +387,23 @@ class Tracklet_w_velocity_four_corner(Tracklet):
         # get four corner velocity
         new_tlbr = self.tlwh_to_tlbr(new_tlwh)
 
-        self.velocity_tl, self.velocity_tr = np.array([0, 0], dtype=float), np.array([0, 0], dtype=float)
-        self.velocity_bl, self.velocity_br = np.array([0, 0], dtype=float), np.array([0, 0], dtype=float)
-
-        if self.last_observation.sum() >= 0:  # exists previous observation
-            previous_box = None
-            for dt in range(1, self.delta_t + 1):  # from new to old
-                if self.age - dt in self.observations:
-                    previous_box = self.observations[self.age - dt]  # t-l-b-r
-
-                    self.velocity_tl += self.speed_direction([previous_box[0], previous_box[1]], [new_tlbr[0], new_tlbr[1]])
-                    self.velocity_tr += self.speed_direction([previous_box[2], previous_box[1]], [new_tlbr[2], new_tlbr[1]])
-                    self.velocity_bl += self.speed_direction([previous_box[0], previous_box[3]], [new_tlbr[0], new_tlbr[3]])
-                    self.velocity_br += self.speed_direction([previous_box[2], previous_box[3]], [new_tlbr[2], new_tlbr[3]])
-
-            if previous_box is None:       
-                previous_box = self.last_observation
-
-                self.velocity_tl += self.speed_direction([previous_box[0], previous_box[1]], [new_tlbr[0], new_tlbr[1]])
-                self.velocity_tr += self.speed_direction([previous_box[2], previous_box[1]], [new_tlbr[2], new_tlbr[1]])
-                self.velocity_bl += self.speed_direction([previous_box[0], previous_box[3]], [new_tlbr[0], new_tlbr[3]])
-                self.velocity_br += self.speed_direction([previous_box[2], previous_box[3]], [new_tlbr[2], new_tlbr[3]])
+        velocity = np.zeros((4, 2))
+        corners = [[0, 1], [2, 1], [0, 3], [2, 3]]
+        if self.last_observation[4] >= 0:
+            has_recent = False
+            for dt in range(1, self.delta_t + 1):
+                previous = self.observations.get(self.age - dt)
+                if previous is None:
+                    continue
+                has_recent = True
+                # TrackTrack averages over the lookback window with inverse lag weights.
+                weight = 1.0 / (dt * self.delta_t) if self.enable_state_new else 1.0
+                for i, corner in enumerate(corners):
+                    velocity[i] += weight * self.speed_direction(previous[corner], new_tlbr[corner])
+            if not self.enable_state_new and not has_recent:
+                for i, corner in enumerate(corners):
+                    velocity[i] = self.speed_direction(self.last_observation[corner], new_tlbr[corner])
+        self.velocity_tl, self.velocity_tr, self.velocity_bl, self.velocity_br = velocity
 
         new_observation = np.r_[new_tlbr, new_track.score]
         self.last_observation = new_observation
@@ -441,8 +411,8 @@ class Tracklet_w_velocity_four_corner(Tracklet):
         self.history_observations.append(new_observation)
 
         # update reid features
-        if self.curr_feat is not None:
-            self.update_features(self.curr_feat, alpha=0.95+0.05*new_track.score)
+        if new_track.curr_feat is not None:
+            self.update_features(new_track.curr_feat, alpha=1.0 - 0.05 * new_track.score)
 
         # update states
         if self.enable_state_new:
@@ -450,24 +420,12 @@ class Tracklet_w_velocity_four_corner(Tracklet):
         else:
             self.state = TrackState.Tracked
 
-    def re_activate(self, new_track, frame_id, new_id=False):
-        
-        update_measurement = np.r_[new_track.tlwh, new_track.score] if self.is_hybridsort_kalman else new_track.tlwh
-        self.kalman_filter.update(self.convert_func(update_measurement))
-
-        self.state = TrackState.Tracked
-        self.is_activated = True
-        self.frame_id = frame_id
-        if new_id:
-            self.track_id = self.next_id()
-        self.score = new_track.score
-
-        if new_track.curr_feat is not None:
-            self.update_features(new_track.curr_feat)
-
     def activate(self, frame_id):
         self.track_id = self.next_id()
 
+        if self.enable_state_new:
+            self.last_observation = np.r_[self.tlbr, self.score]
+            self.observations[self.age] = self.last_observation
         self.state = TrackState.New if self.enable_state_new else TrackState.Tracked
         if frame_id == 1:
             self.is_activated = True
@@ -533,9 +491,7 @@ class Tracklet_w_bbox_buffer(Tracklet):
 
         # params in motion state
         self.b1, self.b2, self.n = 0.3, 0.5, 5
-        self.origin_bbox_buffer = deque()  # a deque store the original bbox(tlwh) from t - self.n to t, where t is the last time detected
-        self.origin_bbox_buffer.append(self._tlwh)
-        # buffered bbox, two buffer sizes
+        self.origin_bbox_buffer = deque(maxlen=self.n + 1)
         self.buffer_bbox1 = self.get_buffer_bbox(level=1)
         self.buffer_bbox2 = self.get_buffer_bbox(level=2)
         # motion state, s^{t + \delta} = o^t + (\delta / n) * \sum_{i=t-n+1}^t(o^i - o^{i-1}) = o^t + (\delta / n) * (o^t - o^{t - n})
@@ -559,66 +515,31 @@ class Tracklet_w_bbox_buffer(Tracklet):
             buffer_bbox = bbox + np.array([-b*bbox[2], -b*bbox[3], 2*b*bbox[2], 2*b*bbox[3]])
         return np.maximum(0.0, buffer_bbox)
     
-    def re_activate(self, new_track, frame_id, new_id=False):
-        
-        # TODO different convert
-        # self.kalman_filter.update(self.convert_func(new_track.tlwh))
-
-        self.state = TrackState.Tracked
-        self.is_activated = True
-        self.frame_id = frame_id
-        if new_id:
-            self.track_id = self.next_id()
-        self.score = new_track.score
-
-        self._tlwh = new_track._tlwh
-        # update stored bbox
-        if (len(self.origin_bbox_buffer) > self.n):
-            self.origin_bbox_buffer.popleft()
-
-        self.origin_bbox_buffer.append(self._tlwh)
-
-        self.buffer_bbox1 = self.get_buffer_bbox(level=1)
-        self.buffer_bbox2 = self.get_buffer_bbox(level=2)
-
-        self.motion_state0 = self._tlwh
-        self.motion_state1 = self.buffer_bbox1.copy()
-        self.motion_state2 = self.buffer_bbox2.copy()
+    def activate(self, frame_id):
+        super().activate(frame_id)
+        self.origin_bbox_buffer.append((frame_id, self._tlwh))
 
     def predict(self):
-        # Note that in C-BIoU Tracker, no need to use Kalman Filter
         self.time_since_update += 1
-
-        # Average motion model: s^{t + \delta} = o^t + (\delta / n) * (o^t - o^{t - n})
-        assert len(self.origin_bbox_buffer), 'The bbox buffer is empty'
-
-        motion_state = self.origin_bbox_buffer[-1] + \
-                    (self.time_since_update / len(self.origin_bbox_buffer)) * (self.origin_bbox_buffer[-1] - self.origin_bbox_buffer[0])
-        
-        self.motion_state0 = motion_state
-        self.motion_state1 = self.get_buffer_bbox(level=1, bbox=motion_state)
-        self.motion_state2 = self.get_buffer_bbox(level=2, bbox=motion_state)
-
+        first_frame, first = self.origin_bbox_buffer[0]
+        last_frame, last = self.origin_bbox_buffer[-1]
+        velocity = (last - first) / max(1, last_frame - first_frame)
+        self.motion_state0 = last + self.time_since_update * velocity
+        self.motion_state1 = self.get_buffer_bbox(1, self.motion_state0)
+        self.motion_state2 = self.get_buffer_bbox(2, self.motion_state0)
 
     def update(self, new_track, frame_id):
         self.frame_id = frame_id
-
-        new_tlwh = new_track.tlwh
         self.score = new_track.score
-
-        # self.kalman_filter.update(self.convert_func(new_tlwh))  # no need to use Kalman Filter
-
         self.state = TrackState.Tracked
         self.is_activated = True
-
         self.time_since_update = 0
+        self._tlwh = new_track.tlwh.copy()
+        self.origin_bbox_buffer.append((frame_id, self._tlwh))
+        self.motion_state0 = self._tlwh
+        self.motion_state1 = self.buffer_bbox1 = self.get_buffer_bbox(1)
+        self.motion_state2 = self.buffer_bbox2 = self.get_buffer_bbox(2)
 
-        # update stored bbox
-        if (len(self.origin_bbox_buffer) > self.n):
-            self.origin_bbox_buffer.popleft()
-        self.origin_bbox_buffer.append(new_tlwh)
-
-    # Drop kalman filter, rewrite the tlwh function
     @property
     def tlwh(self):
         """Get current position in bounding box format `(top left x, top left y,
@@ -657,14 +578,11 @@ class Tracklet_w_UCMC(Tracklet):
         sigma_x=1.0,  # noise factor in x axis (Eq. 11)
         sigma_y=1.0,  # noise factor in y axis (Eq. 11)
         vmax=1.0,  # TODO
-        dt=1/30,  # interval between frames
     )
 
-    KiKo = None  # the multiplication of intrinsic matrix and extrinsic matrix
-    A = None  # The A matrix in Eq. 17
-    InvA = None 
 
-    def __init__(self, tlwh, score, category, motion='ucmc'):
+    def __init__(self, tlwh, score, category, motion='ucmc', *, projection, inverse, dt):
+        self.A, self.InvA = projection, inverse
 
         # initial position
         self._tlwh = np.asarray(tlwh, dtype=np.float32)
@@ -675,7 +593,7 @@ class Tracklet_w_UCMC(Tracklet):
 
         # kalman
         self.motion = motion
-        self.kalman_filter = MOTION_MODEL_DICT[motion](**self.configs)
+        self.kalman_filter = MOTION_MODEL_DICT[motion](dt=dt, **self.configs)
         
         self.convert_func = self.__getattribute__('tlwh_to_' + STATE_CONVERT_DICT[motion])
 
@@ -710,7 +628,7 @@ class Tracklet_w_UCMC(Tracklet):
 
         xc, yc = tlwh[0] + tlwh[2] * 0.5, tlwh[1] + tlwh[3]  # the center of bottom line of bbox
         # the uncertainty (variance) of xc, yc
-        sigma_xc = max(2, min(13, 0.05 * tlwh[2]))
+        sigma_xc = max(2, min(13, 0.05 * tlwh[3]))
         sigma_yc = max(2, min(10, 0.05 * tlwh[3]))
         sigma = np.array([[sigma_xc * sigma_xc, 0], 
                           [0, sigma_yc * sigma_yc]])        
@@ -720,7 +638,7 @@ class Tracklet_w_UCMC(Tracklet):
         
         b = np.dot(self.InvA, xc_yc)  # Eq. 19
         gamma = 1. / b[2]
-        C = gamma * self.InvA[:2, :2] - (gamma**2) * b[:2] * self.InvA[2, :2]  # Eq. 27
+        C = gamma * self.InvA[:2, :2] - (gamma**2) * np.outer(b[:2], self.InvA[2, :2])  # Eq. 27
  
         ground_xy = b[:2] * gamma  # Eq. 20
         sigma_ground_xy = np.dot(np.dot(C, sigma), C.T)  # Eq. 26
@@ -735,9 +653,8 @@ class Tracklet_w_UCMC(Tracklet):
         diff = det_ground_xy[:, None] - np.dot(self.kalman_filter.kf.H, self.kalman_filter.kf.x)  # match the dimension
         S = np.dot(self.kalman_filter.kf.H, np.dot(self.kalman_filter.kf.P, self.kalman_filter.kf.H.T)) + det_sigma_ground_xy
 
-        SI = np.linalg.inv(S)
-        mahalanobis = np.dot(diff.T, np.dot(SI, diff))
-        logdet = np.log(np.linalg.det(S))
+        mahalanobis = diff.T @ np.linalg.solve(S, diff)
+        _, logdet = np.linalg.slogdet(S)
         return mahalanobis[0, 0] + logdet
     
 
@@ -754,18 +671,6 @@ class Tracklet_w_UCMC(Tracklet):
         self.time_since_update = 0
 
         self._tlwh = new_track._tlwh  # update the tlwh directly for maintaining w and h
-
-    def re_activate(self, new_track, frame_id, new_id=False):
-        
-        # TODO different convert
-        self.kalman_filter.update(z=new_track.ground_xy, R=new_track.sigma_ground_xy)
-
-        self.state = TrackState.Tracked
-        self.is_activated = True
-        self.frame_id = frame_id
-        if new_id:
-            self.track_id = self.next_id()
-        self.score = new_track.score
 
 class Tracklet_w_occluded(Tracklet):
     """
@@ -787,12 +692,7 @@ class Tracklet_w_occluded(Tracklet):
         super().activate(frame_id)
 
         self.tracklet_len = 0
-    
-    def re_activate(self, new_track, frame_id, new_id=False):
-        super().re_activate(new_track, frame_id, new_id)
-
-        if len(self.mean_history) > 100:  # limit history length
-            self.mean_history.pop(0)
+        self.mean_history.append(self.kalman_filter.kf.x.copy())
 
     def update(self, new_track, frame_id):
         super().update(new_track, frame_id)

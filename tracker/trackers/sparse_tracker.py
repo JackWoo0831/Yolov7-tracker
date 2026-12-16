@@ -18,6 +18,9 @@ from .camera_motion_compensation.cmc import GMC
 from .basetracker import BaseTracker
 
 class SparseTracker(BaseTracker):
+    default_motion = 'bot'
+    uses_low_scores = True
+
     def __init__(self, args, frame_rate=30):
         
         super().__init__(args, frame_rate=frame_rate)
@@ -105,6 +108,8 @@ class SparseTracker(BaseTracker):
                 track_ = track_ + u_tracks
                 
                 dists = iou_distance(track_, det_)
+                if is_fuse and self.args.fuse_detection_score:
+                    dists = fuse_det_score(dists, det_)
 
                 matches, u_track_, u_det_ = linear_assignment(dists, thresh)
                 for itracked, idet in matches:
@@ -143,7 +148,7 @@ class SparseTracker(BaseTracker):
         bboxes = output_results[:, :4]
         categories = output_results[:, -1]
 
-        remain_inds = scores > self.args.conf_thresh
+        remain_inds = scores >= self.args.conf_thresh
         inds_low = scores > self.args.conf_thresh_low
         inds_high = scores < self.args.conf_thresh
 
@@ -222,6 +227,8 @@ class SparseTracker(BaseTracker):
         '''Deal with unconfirmed tracks, usually tracks with only one beginning frame'''
         detections = u_detection_high
         dists = iou_distance(unconfirmed, detections)
+        if self.args.fuse_detection_score:
+            dists = fuse_det_score(dists, detections)
        
         matches, u_unconfirmed, u_detection = linear_assignment(dists, thresh=0.7)
 

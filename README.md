@@ -222,9 +222,9 @@ python tracker/track_demo.py --obj /root/datasets/visdrone/images/val/seq/ --det
 python tracker/track.py --dataset ${dataset name, related with the yaml file} --detector ${yolox, yolo_ultra_v8 or yolov7} --tracker ${tracker name} --kalman_format ${kalman format, sort, byte, ...} --detector_model_path ${detector weight path}
 ```
 
-In addition, you can also specify
+As of v2.2, omit `--kalman_format` to use the default motion model for each tracker. See the [tracker audit and regression tests (Chinese)](docs/tracker-audit-v2.2.md).
 
-`--reid`: Enable the reid model (currently useful for ByteTrack, BoT-SORT, OCSORT)
+`--reid` enables appearance features for ByteTrack, BoT-SORT, OC-SORT, ImproAssoc and TrackTrack. DeepSORT and StrongSORT always use ReID.
 
 `--reid_model`: Which model to use: Refer to `REID_MODEL_DICT` in `tracker/trackers/reid_models/engine.py` to select
 
@@ -260,7 +260,7 @@ In addition, you can also specify
 
 - ImproAssoc: `python tracker/track.py --dataset visdrone_part --detector yolo_ultra --tracker improassoc --kalman_format bot --detector_model_path weights/yolov8l_VisDrone_35epochs_20230509.pt --save_images`
 
-- TrackTrack: `python tracker/track.py --dataset visdrone_part --detector yolo_ultra --tracker tracktrack --kalman_format bot --detector_model_path weights/yolov8l_VisDrone_35epochs_20230509.pt --save_images --nms_thresh 0.95 --reid`
+- TrackTrack: `python tracker/track.py --dataset visdrone_part --detector yolo_ultra --tracker tracktrack --kalman_format tracktrack --detector_model_path weights/yolov8l_VisDrone_35epochs_20230509.pt --save_images --nms_thresh 0.95 --reid`
 
 - FastTracker: `python tracker/track.py --dataset uavdt --detector yolo_ultra_v8 --tracker fasttrack --kalman_format byte --detector_model_path weights/yolov8l_UAVDT_60epochs_20230509.pt`
 

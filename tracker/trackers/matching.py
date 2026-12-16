@@ -234,7 +234,7 @@ def score_distance(atracks, btracks):
         ascores = atracks
         bscores = btracks
     else:
-        ascores = [track.score for track in atracks]
+        ascores = [getattr(track, 'predicted_score', track.score) for track in atracks]
         bscores = [track.score for track in btracks]
 
     return score_diff_batch(det_scores=np.ascontiguousarray(bscores), 
@@ -496,7 +496,7 @@ def observation_centric_association_w_reid(tracklets, detections, velocities, pr
     iou_matrix = bbox_ious(trk_tlbrs, det_tlbrs)
 
     # cal embedding distance
-    embed_cost = embedding_distance(tracklets, detections, metric='cosine')
+    embed_cost = np.maximum(0.0, 1.0 - embedding_distance(tracklets, detections))
 
     # NOTE for iou < iou_threshold, directly set to -inf, otherwise after solving the linear assignment, 
     # some matched pairs will have no overlaps
@@ -610,7 +610,9 @@ def iterative_assignment(tracklets, dets, dets_second, dets_delete, velocities, 
     hm_iou_matrix, iou_matrix = hm_iou_distance(tracklets, dets_all, return_original_iou=True)
     hm_iou_dist = 1. - hm_iou_matrix
 
-    cost = 0.5 * hm_iou_dist + 0.5 * embedding_distance(tracklets, dets_all) if with_reid else hm_iou_dist
+    cost = hm_iou_dist
+    if with_reid:
+        cost = 0.5 * hm_iou_dist + 0.5 * np.minimum(1.0, embedding_distance(tracklets, dets_all))
     # add score dist and angle dist, is same as Hybrid SORT
     # cal angle distance
     diff_angle = 0.
@@ -619,7 +621,9 @@ def iterative_assignment(tracklets, dets, dets_second, dets_delete, velocities, 
 
         diff_angle += angle_distance(dets_all_tlbrs, previous_obs, velocities[:, idx], mode=corner) / 4
 
-    cost += 0.1 * score_distance(tracklets, dets_all) + 0.05 * diff_angle
+    # Convert the signed OCM similarity to TrackTrack's confidence-weighted angle cost.
+    angle_cost = (0.5 - diff_angle) * np.asarray([det.score for det in dets_all])
+    cost += 0.1 * score_distance(tracklets, dets_all) + 0.05 * angle_cost
 
     # give penalty (Eq. 1 in paper)
     cost[:, len(dets): len(dets + dets_second)] += penalty_p
@@ -835,8 +839,8 @@ def speed_direction_batch(dets, tracks, mode='center'):
         CX1, CY1 = dets[:,2], dets[:,3]
         CX2, CY2 = tracks[:,2], tracks[:,3]
 
-    dx = CX2 - CX1 
-    dy = CY2 - CY1 
+    dx = CX1 - CX2
+    dy = CY1 - CY2
     norm = np.sqrt(dx**2 + dy**2) + 1e-6
     dx = dx / norm 
     dy = dy / norm
@@ -890,32 +894,12 @@ def compute_aw_max_metric(embed_cost, w_association_emb, bottom=0.5):
     Returns:
         np.ndarray, shape: embed_cost.shape
     """
-    w_emb = np.full_like(embed_cost, w_association_emb)
-
-    for idx in range(embed_cost.shape[0]):
-        inds = np.argsort(-embed_cost[idx])
-        # If there's less than two matches, just keep original weight
-        if len(inds) < 2:
+    weights = np.full_like(embed_cost, w_association_emb)
+    # Deep OC-SORT uses the top-two similarity gap along each axis.
+    for axis in (0, 1):
+        if embed_cost.shape[axis] < 2:
             continue
-        if embed_cost[idx, inds[0]] == 0:
-            row_weight = 0
-        else:
-            row_weight = 1 - max(
-                (embed_cost[idx, inds[1]] / embed_cost[idx, inds[0]]) - bottom, 0
-            ) / (1 - bottom)
-        w_emb[idx] *= row_weight
-
-    for idj in range(embed_cost.shape[1]):
-        inds = np.argsort(-embed_cost[:, idj])
-        # If there's less than two matches, just keep original weight
-        if len(inds) < 2:
-            continue
-        if embed_cost[inds[0], idj] == 0:
-            col_weight = 0
-        else:
-            col_weight = 1 - max(
-                (embed_cost[inds[1], idj] / embed_cost[inds[0], idj]) - bottom, 0
-            ) / (1 - bottom)
-        w_emb[:, idj] *= col_weight
-
-    return w_emb * embed_cost
+        best = np.partition(embed_cost, -2, axis=axis)
+        gap = best.take(-1, axis=axis) - best.take(-2, axis=axis)
+        weights += np.expand_dims(np.minimum(gap, bottom), axis=axis) / 2
+    return weights * embed_cost

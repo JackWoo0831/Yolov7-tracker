@@ -210,9 +210,9 @@ python tracker/track_demo.py --obj M0203.mp4 --detector yolov8 --tracker deepsor
 python tracker/track.py --dataset ${dataset name, related with the yaml file} --detector ${yolox, yolo_ultra_v8 or yolov7} --tracker ${tracker name} --kalman_format ${kalman format, sort, byte, ...} --detector_model_path ${detector weight path}
 ```
 
-此外, 还可以指定
+从 v2.2 起，省略 `--kalman_format` 时会自动选择对应跟踪器的运动模型。详见[算法核查、回归测试与新方法选型](docs/tracker-audit-v2.2.md)。
 
-`--reid`: 启用reid模型(目前对ByteTrack, BoT-SORT, OCSORT有用)
+`--reid` 为 ByteTrack、BoT-SORT、OC-SORT、ImproAssoc 和 TrackTrack 启用外观特征。DeepSORT 和 StrongSORT 始终使用 ReID。
 
 `--reid_model`: 采用那种模型: 参照`tracker/trackers/reid_models/engine.py`中的`REID_MODEL_DICT`选取
 
@@ -254,7 +254,7 @@ python tracker/track.py --dataset ${dataset name, related with the yaml file} --
 
 - ImproAssoc: `python tracker/track.py --dataset visdrone_part --detector yolo_ultra --tracker improassoc --kalman_format bot --detector_model_path weights/yolov8l_VisDrone_35epochs_20230509.pt --save_images`
 
-- TrackTrack: `python tracker/track.py --dataset visdrone_part --detector yolo_ultra --tracker tracktrack --kalman_format bot --detector_model_path weights/yolov8l_VisDrone_35epochs_20230509.pt --save_images --nms_thresh 0.95 --reid`
+- TrackTrack: `python tracker/track.py --dataset visdrone_part --detector yolo_ultra --tracker tracktrack --kalman_format tracktrack --detector_model_path weights/yolov8l_VisDrone_35epochs_20230509.pt --save_images --nms_thresh 0.95 --reid`
 
 - FastTracker: `python tracker/track.py --dataset uavdt --detector yolo_ultra_v8 --tracker fasttrack --kalman_format byte --detector_model_path weights/yolov8l_UAVDT_60epochs_20230509.pt`
 

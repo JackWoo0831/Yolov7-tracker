@@ -21,6 +21,9 @@ from .camera_motion_compensation.cmc import GMC
 from .basetracker import BaseTracker
 
 class ImproAssocTracker(BaseTracker):
+    default_motion = 'bot'
+    uses_low_scores = True
+
     def __init__(self, args, frame_rate=30):
 
         super().__init__(args, frame_rate=frame_rate)
@@ -60,7 +63,7 @@ class ImproAssocTracker(BaseTracker):
         bboxes = output_results[:, :4]
         categories = output_results[:, -1]
 
-        remain_inds = scores > self.args.conf_thresh
+        remain_inds = scores >= self.args.conf_thresh
         inds_low = scores > self.args.conf_thresh_low
         inds_high = scores < self.args.conf_thresh
 
@@ -138,13 +141,13 @@ class ImproAssocTracker(BaseTracker):
         detections_all = detections + detections_second
 
         # solve assignment
-        matches, u_track, u_detection = linear_assignment(dists_concat, thresh=0.9)
+        matches, u_track, u_detection = linear_assignment(dists_concat, thresh=self._d_h_max)
 
         for itracked, idet in matches:
             track = tracklet_pool[itracked]
             det = detections_all[idet]
             if track.state == TrackState.Tracked:
-                track.update(detections[idet], self.frame_id)
+                track.update(det, self.frame_id)
                 activated_tracklets.append(track)
             else:
                 track.re_activate(det, self.frame_id, new_id=False)
@@ -164,9 +167,8 @@ class ImproAssocTracker(BaseTracker):
         num_of_detections_remain = len(detections_remain)
         valid_flag = [True for _ in range(num_of_detections_remain)]
 
-        # calculate iou between all tracklets and low conf detections
-        # note that the tracklet in tracklet_pool have benn already updated
-        iou_matrix = 1. - iou_distance(tracklet_pool, detections_remain)
+        # Only tracks updated this frame can suppress new detections.
+        iou_matrix = 1. - iou_distance(activated_tracklets + refind_tracklets, detections_remain)
 
         # check each row, if any iou > self._o_max, the remain detection is removed
         if iou_matrix.size != 0:

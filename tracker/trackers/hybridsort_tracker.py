@@ -5,13 +5,17 @@ Hybrid Sort
 import numpy as np
 from collections import deque
 from .basetrack import BaseTrack, TrackState
-from .tracklet import Tracklet, Tracklet_w_velocity_four_corner
+from .tracklet import Tracklet_w_velocity_four_corner
+from .kalman_filters.ocsort_kalman import ObservationReUpdate
 from .matching import *
 
 # base class
 from .basetracker import BaseTracker
 
 class HybridSortTracker(BaseTracker):
+    default_motion = 'hybridsort'
+    uses_low_scores = True
+
     def __init__(self, args, frame_rate=30):
         
         super().__init__(args, frame_rate=frame_rate)
@@ -34,7 +38,7 @@ class HybridSortTracker(BaseTracker):
 
     def update(self, output_results, img, ori_img):
         """
-        output_results: processed detections (scale to original size) tlbr format
+        output_results: processed detections (scale to original size) tlwh format
         """
 
         self.frame_id += 1
@@ -47,7 +51,7 @@ class HybridSortTracker(BaseTracker):
         bboxes = output_results[:, :4]
         categories = output_results[:, -1]
 
-        remain_inds = scores > self.args.conf_thresh
+        remain_inds = scores >= self.args.conf_thresh
         inds_low = scores > self.args.conf_thresh_low
         inds_high = scores < self.args.conf_thresh
 
@@ -63,7 +67,7 @@ class HybridSortTracker(BaseTracker):
 
         if len(dets) > 0:
             '''Detections'''
-            detections = [Tracklet_w_velocity_four_corner(tlwh, s, cate, motion=self.motion) for
+            detections = [Tracklet_w_velocity_four_corner(tlwh, s, cate, motion=self.motion, score_thresh=self.args.conf_thresh) for
                           (tlwh, s, cate) in zip(dets, scores_keep, cates)]
         else:
             detections = []
@@ -80,6 +84,10 @@ class HybridSortTracker(BaseTracker):
         ''' Step 2: First association, Weak Cues (four corner confidence and score)'''
         tracklet_pool = BaseTracker.joint_tracklets(tracked_tracklets, self.lost_tracklets)
 
+        # Predict the current location with Kalman
+        for tracklet in tracklet_pool:
+            tracklet.predict()
+
         velocities = np.array(
             [trk.get_velocity() for trk in tracklet_pool])  # (N, 4, 2)
         
@@ -90,10 +98,6 @@ class HybridSortTracker(BaseTracker):
         k_observations = np.array(
             [self.k_previous_obs(trk.observations, trk.age, self.delta_t) for trk in tracklet_pool])
 
-
-        # Predict the current location with Kalman
-        for tracklet in tracklet_pool:
-            tracklet.predict()
 
         # weak cues cost matrix (hmiou + four corner velocity) and assignment
         matches, u_track, u_detection = association_weak_cues(
@@ -114,15 +118,15 @@ class HybridSortTracker(BaseTracker):
         # association the untrack to the low score detections
         if len(dets_second) > 0:
             '''Detections'''
-            detections_second = [Tracklet_w_velocity_four_corner(tlwh, s, cate, motion=self.motion) for
+            detections_second = [Tracklet_w_velocity_four_corner(tlwh, s, cate, motion=self.motion, score_thresh=self.args.conf_thresh) for
                           (tlwh, s, cate) in zip(dets_second, scores_second, cates_second)]
         else:
             detections_second = []
-        r_tracked_tracklets = [tracklet_pool[i] for i in u_track if tracklet_pool[i].state == TrackState.Tracked]
+        r_tracked_tracklets = [tracklet_pool[i] for i in u_track]
 
         dists = hm_iou_distance(r_tracked_tracklets, detections_second) - score_distance(r_tracked_tracklets, detections_second)
 
-        matches, u_track, u_detection_second = linear_assignment(-1 * dists, thresh=0.0)
+        matches, u_track, u_detection_second = linear_assignment(1.0 - dists, thresh=0.7)
         for itracked, idet in matches:
             track = r_tracked_tracklets[itracked]
             det = detections_second[idet]
@@ -141,7 +145,7 @@ class HybridSortTracker(BaseTracker):
         dists = hm_iou_distance(atracks=[t.last_observation[: 4] for t in r_tracked_tracklets],  # parse bbox directly
                           btracks=[d.tlbr for d in r_detections])
 
-        matches, u_track, u_detection = linear_assignment(-1 * dists, thresh=0.0)
+        matches, u_track, u_detection = linear_assignment(1.0 - dists, thresh=0.7)
 
         for itracked, idet in matches:
             track = r_tracked_tracklets[itracked]
@@ -156,6 +160,9 @@ class HybridSortTracker(BaseTracker):
         # for tracks still failed, mark lost
         for it in u_track:
             track = r_tracked_tracklets[it]
+            if isinstance(track.kalman_filter, ObservationReUpdate):
+                track.kalman_filter.update(None)
+            track.prev_score = None
             if not track.state == TrackState.Lost:
                 track.mark_lost()
                 lost_tracklets.append(track)        

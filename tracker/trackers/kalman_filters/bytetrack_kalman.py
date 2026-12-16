@@ -79,24 +79,14 @@ class ByteKalman(BaseKalman):
 
         self.kf.predict(Q=Q)
         
-    def update(self, z):
-        """ update step
-        
-        Args:
-            z: observation x-y-a-h format
-
-        K_n = P_{n, n - 1} * H^T * (H P_{n, n - 1} H^T + R)^{-1}
-        x_{n, n} = x_{n, n - 1} + K_n * (z - H * x_{n, n - 1})
-        P_{n, n} = (I - K_n * H) P_{n, n - 1} (I - K_n * H)^T + K_n R_n
-
-        """
-
+    def measurement_noise(self):
         std = [
             self._std_weight_position * self.kf.x[3],
             self._std_weight_position * self.kf.x[3],
             1e-1,
             self._std_weight_position * self.kf.x[3]]
-        
-        R = np.diag(np.square(std))
 
-        self.kf.update(z=z, R=R)
+        return np.diag(np.square(std))
+
+    def update(self, z):
+        self.kf.update(z=z, R=self.measurement_noise())
