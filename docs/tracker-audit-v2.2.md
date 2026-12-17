@@ -49,7 +49,9 @@
 - 用仓库的 OSNet x0.25 权重和合成图像跑通 DeepSORT、StrongSORT、ByteTrack、BoT-SORT、OC-SORT、TrackTrack、ImproAssoc。分类头尺寸不匹配被跳过，使用特征输出。已知每帧水平右移 2 像素的测试中，ORB、SIFT、ECC 两次估计的水平误差均低于 0.01 像素。
 - 本机没有配置路径下的 MOT17、VisDrone、UAVDT 数据和对应检测权重。没有验证真实检测器端到端推理、TensorRT 或数据集指标。当前按类别联合匹配，初始化后类别固定，多类别场景有跨类错配风险。比较 VisDrone 结果前建议单独评估按类门控。
 
-## 下一批候选
+## 候选方案与接入进度
+
+后续更新中，v2.2 已接入 BoostTrack++ 和 ARC-SORT 的[在线跟踪流程](boosttrack-arcsort.md)。下表保留最初的选型依据。
 
 以下均为作者报告值，检测器、训练数据和后处理不同，不能直接相减作为本项目的预期提升。
 

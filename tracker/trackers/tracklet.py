@@ -7,6 +7,7 @@ from collections import deque
 
 from .basetrack import BaseTrack, TrackState 
 from .kalman_filters.bytetrack_kalman import ByteKalman
+from .kalman_filters.boosttrack_kalman import BoostTrackKalman
 from .kalman_filters.botsort_kalman import BotKalman
 from .kalman_filters.tracktrack_kalman import TrackTrackKalman
 from .kalman_filters.ocsort_kalman import OCSORTKalman
@@ -16,6 +17,7 @@ from .kalman_filters.ucmctrack_kalman import UCMCKalman
 from .kalman_filters.hybridsort_kalman import HybridSORTKalman
 
 MOTION_MODEL_DICT = {
+    'boosttrack': BoostTrackKalman,
     'sort': SORTKalman, 
     'byte': ByteKalman, 
     'tracktrack': TrackTrackKalman,
@@ -27,6 +29,7 @@ MOTION_MODEL_DICT = {
 }
 
 STATE_CONVERT_DICT = {
+    'boosttrack': 'xyha',
     'sort': 'xysa', 
     'byte': 'xyah', 
     'tracktrack': 'xywh',
@@ -41,7 +44,7 @@ class Tracklet(BaseTrack):
     def __init__(self, tlwh, score, category, motion='byte'):
 
         # initial position
-        self._tlwh = np.asarray(tlwh, dtype=np.float32)
+        self._tlwh = np.asarray(tlwh, dtype=np.float64 if motion == 'boosttrack' else np.float32)
         self.is_activated = False
 
         self.score = score
@@ -96,6 +99,17 @@ class Tracklet(BaseTrack):
         """
         return self.__getattribute__(STATE_CONVERT_DICT[self.motion] + '_to_tlwh')()
     
+    @staticmethod
+    def tlwh_to_xyha(tlwh):
+        box = BaseTrack.tlwh_to_xywh(tlwh)
+        box[2:] = tlwh[3], tlwh[2] / (tlwh[3] + 1e-6)
+        return box
+
+    def xyha_to_tlwh(self):
+        cx, cy, h, ratio = self.kalman_filter.kf.x[:4]
+        w = h * max(0., ratio)
+        return np.array([cx - w / 2, cy - h / 2, w, h])
+
     def xyah_to_tlwh(self, ):
         x = self.kalman_filter.kf.x 
         ret = x[:4].copy()
@@ -140,7 +154,7 @@ class Tracklet_w_reid(Tracklet):
         '''
         alpha: if specified, use alpha instead of self.alpha
         '''
-        feat /= np.linalg.norm(feat)
+        feat /= max(np.linalg.norm(feat), 1e-12)
         self.curr_feat = feat
         if self.smooth_feat is None:
             self.smooth_feat = feat
@@ -148,7 +162,7 @@ class Tracklet_w_reid(Tracklet):
             alpha_ = self.alpha if alpha is None else alpha
             self.smooth_feat = alpha_ * self.smooth_feat + (1 - alpha_) * feat
         self.features.append(feat)
-        self.smooth_feat /= np.linalg.norm(self.smooth_feat)
+        self.smooth_feat /= max(np.linalg.norm(self.smooth_feat), 1e-12)
 
     def update(self, new_track, frame_id):
         self.frame_id = frame_id
@@ -702,5 +716,3 @@ class Tracklet_w_occluded(Tracklet):
 
         if len(self.mean_history) > 100:  # limit history length
             self.mean_history.pop(0)
-
-        

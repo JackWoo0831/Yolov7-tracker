@@ -26,3 +26,5 @@ wandb
 gdown
 
 ultralytics
+# ARC-SORT online core (lazy import, Python 3.10+)
+arcsort==0.1.1; python_version >= "3.10"

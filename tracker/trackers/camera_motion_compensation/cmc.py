@@ -4,7 +4,7 @@ import copy
 
 """GMC Module"""
 class GMC:
-    def __init__(self, method='orb', downscale=2, verbose=None):
+    def __init__(self, method='orb', downscale=2, verbose=None, ecc_width=None):
         super(GMC, self).__init__()
 
         self.method = method
@@ -21,8 +21,9 @@ class GMC:
             self.matcher = cv2.BFMatcher(cv2.NORM_L2)
 
         elif self.method == 'ecc':
+            self.ecc_width = ecc_width
             number_of_iterations = 100
-            termination_eps = 1e-5
+            termination_eps = 1e-4 if ecc_width else 1e-5
             self.warp_mode = cv2.MOTION_EUCLIDEAN
             self.criteria = (cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_COUNT, number_of_iterations, termination_eps)
 
@@ -75,12 +76,14 @@ class GMC:
         frame = cv2.cvtColor(raw_frame, cv2.COLOR_BGR2GRAY)
         H = np.eye(2, 3, dtype=np.float32)
 
-        # Downscale image (TODO: consider using pyramids)
-        if self.downscale > 1.0:
+        # BoostTrack resizes to a fixed width and runs ECC without smoothing.
+        scale = 1.0 / self.downscale
+        if self.ecc_width:
+            scale = self.ecc_width / width
+            frame = cv2.resize(frame, (0, 0), fx=scale, fy=scale)
+        elif self.downscale > 1.0:
             frame = cv2.GaussianBlur(frame, (3, 3), 1.5)
             frame = cv2.resize(frame, (width // self.downscale, height // self.downscale))
-            width = width // self.downscale
-            height = height // self.downscale
 
         # Handle first frame
         if not self.initializedFirstFrame:
@@ -94,8 +97,9 @@ class GMC:
 
         # Run the ECC algorithm. The results are stored in warp_matrix.
         try:
-            _, H = cv2.findTransformECC(self.prevFrame, frame, H, self.warp_mode, self.criteria, None, 3)
-            H[:, 2] *= self.downscale
+            kernel = 1 if self.ecc_width else 3
+            _, H = cv2.findTransformECC(self.prevFrame, frame, H, self.warp_mode, self.criteria, None, kernel)
+            H[:, 2] /= scale
         except cv2.error:
             H = np.eye(2, 3, dtype=np.float32)
         self.prevFrame = frame.copy()

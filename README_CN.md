@@ -2,13 +2,12 @@
 
 ## ❗❗重要提示
 
-最近有一个重大更新, 为了准确性和可读性, 我**重新组织了**所有代码. 更重要的是, **添加了两个新的sota跟踪器**(ImpraAssoc和TrackTrack), 并支持**TensorRT engine**.
+**v2.2** 新增 BoostTrack++ 和 ARC-SORT 在线跟踪，修正多种卡尔曼滤波器与关联流程。详见[接入说明](docs/boosttrack-arcsort.md)和[算法核查记录](docs/tracker-audit-v2.2.md)。
 
-新版本发布于**branch v2.1**:
-
-```bash 
+```bash
 git clone https://github.com/JackWoo0831/Yolov7-tracker.git
-git checkout v2.1  # change to v2.1 branch !!
+cd Yolov7-tracker
+git checkout v2.2
 ```
 
 🙌 ***QQ交流群已建立, 欢迎加入!***，您可以在QQ群中提出bug、意见建议或者一起来做有趣的CV/AI项目！
@@ -62,6 +61,8 @@ git checkout v2.1  # change to v2.1 branch !!
 - ImproAssoc ([CVPRW 2023](https://openaccess.thecvf.com/content/CVPR2023W/E2EAD/papers/Stadler_An_Improved_Association_Pipeline_for_Multi-Person_Tracking_CVPRW_2023_paper.pdf))
 - TrackTrack ([CVPR 2025](https://openaccess.thecvf.com/content/CVPR2025/html/Shim_Focusing_on_Tracks_for_Online_Multi-Object_Tracking_CVPR_2025_paper.html))
 - FastTracker ([arxiv 2508](https://arxiv.org/pdf/2508.14370))
+- BoostTrack++ ([arXiv](https://arxiv.org/abs/2408.13003), [GitHub](https://github.com/vukasin-stanojevic/BoostTrack))
+- ARC-SORT ([arXiv](https://arxiv.org/abs/2610.22306), [GitHub](https://github.com/Athlitix/arcsort))
 
 REID模型支持：
 
@@ -212,7 +213,7 @@ python tracker/track.py --dataset ${dataset name, related with the yaml file} --
 
 从 v2.2 起，省略 `--kalman_format` 时会自动选择对应跟踪器的运动模型。详见[算法核查、回归测试与新方法选型](docs/tracker-audit-v2.2.md)。
 
-`--reid` 为 ByteTrack、BoT-SORT、OC-SORT、ImproAssoc 和 TrackTrack 启用外观特征。DeepSORT 和 StrongSORT 始终使用 ReID。
+`--reid` 为 ByteTrack、BoT-SORT、OC-SORT、ImproAssoc、TrackTrack、BoostTrack++ 和 ARC-SORT 启用外观特征。DeepSORT 和 StrongSORT 始终使用 ReID。
 
 `--reid_model`: 采用那种模型: 参照`tracker/trackers/reid_models/engine.py`中的`REID_MODEL_DICT`选取
 
@@ -257,6 +258,15 @@ python tracker/track.py --dataset ${dataset name, related with the yaml file} --
 - TrackTrack: `python tracker/track.py --dataset visdrone_part --detector yolo_ultra --tracker tracktrack --kalman_format tracktrack --detector_model_path weights/yolov8l_VisDrone_35epochs_20230509.pt --save_images --nms_thresh 0.95 --reid`
 
 - FastTracker: `python tracker/track.py --dataset uavdt --detector yolo_ultra_v8 --tracker fasttrack --kalman_format byte --detector_model_path weights/yolov8l_UAVDT_60epochs_20230509.pt`
+
+BoostTrack++ 和 ARC-SORT 都支持 `track.py` 和 `track_demo.py`。ARC-SORT 需要 Python 3.10+，可用 `python -m pip install arcsort==0.1.1` 安装。请替换检测器权重和视频路径。
+
+```bash
+python tracker/track_demo.py --obj demo.mp4 --detector yolo_ultra --detector_model_path weights/best.pt --tracker boosttrackpp
+python tracker/track_demo.py --obj demo.mp4 --detector yolo_ultra --detector_model_path weights/best.pt --tracker arcsort
+```
+
+两者默认保留 0.1 以上的检测并关闭 ReID。添加 `--reid` 可使用项目的外观模型。详见[参数和复现差异](docs/boosttrack-arcsort.md)。
 
 >**UCMC Track的重要提示：**
 > 

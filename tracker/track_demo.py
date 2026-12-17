@@ -18,20 +18,7 @@ from tracking_utils.visualization import plot_img, save_video
 
 from tracker_dataloader import TestDataset, DemoDataset
 
-# trackers 
-from trackers.byte_tracker import ByteTracker
-from trackers.sort_tracker import SortTracker
-from trackers.botsort_tracker import BotTracker
-from trackers.c_biou_tracker import C_BIoUTracker
-from trackers.ocsort_tracker import OCSortTracker
-from trackers.deepsort_tracker import DeepSortTracker
-from trackers.strongsort_tracker import StrongSortTracker
-from trackers.sparse_tracker import SparseTracker
-from trackers.ucmc_tracker import UCMCTracker
-from trackers.hybridsort_tracker import HybridSortTracker
-from trackers.tracktrack_tracker import TrackTrackTracker
-from trackers.improassoc_tracker import ImproAssocTracker
-from trackers.fast_tracker import FastTracker
+from trackers.registry import TRACKER_DICT, parse_tracker_args
 
 # YOLOX modules
 try:
@@ -73,22 +60,6 @@ except Exception as e:
     logger.warning(e)
     logger.warning('Load TensorRT fail. If you want to convert model to TensorRT, please install the packages.')
 
-TRACKER_DICT = {
-    'sort': SortTracker, 
-    'bytetrack': ByteTracker, 
-    'botsort': BotTracker, 
-    'c_bioutrack': C_BIoUTracker, 
-    'ocsort': OCSortTracker, 
-    'deepsort': DeepSortTracker, 
-    'strongsort': StrongSortTracker, 
-    'sparsetrack': SparseTracker, 
-    'ucmctrack': UCMCTracker, 
-    'hybridsort': HybridSortTracker, 
-    'tracktrack': TrackTrackTracker, 
-    'improassoc': ImproAssocTracker, 
-    'fasttrack': FastTracker, 
-}
-
 def get_args():
     
     parser = argparse.ArgumentParser()
@@ -97,17 +68,12 @@ def get_args():
     parser.add_argument('--obj', type=str, required=True, default='demo.mp4', help='video or images folder PATH')
 
     parser.add_argument('--detector', type=str, default='yolo_ultralytics_v8', help='yolov7, yolox, etc.')
-    parser.add_argument('--tracker', type=str, default='sort', help='sort, deepsort, etc')
-    parser.add_argument('--reid', action='store_true', help='enable reid model, work in bot, byte, ocsort and hybridsort')
     parser.add_argument('--reid_model', type=str, default='osnet_x0_25', help='osnet or deppsort')
 
     parser.add_argument('--kalman_format', type=str, default='default', help='motion model (default selects the tracker-specific model)')
     parser.add_argument('--img_size', type=int, default=1280, help='image size, [h, w]')
     parser.add_argument('--reid_crop_size', type=int, default=[128, 64], nargs='+', help='crop size in reid model, [h, w]')
 
-    parser.add_argument('--conf_thresh', type=float, default=0.2, help='filter tracks')
-    parser.add_argument('--conf_thresh_low', type=float, default=0.1, help='filter low conf detections, used in two-stage association')
-    parser.add_argument('--init_thresh', type=float, default=0.3, help='filter new detections, larger than this thresh consider as new tracklet')
     parser.add_argument('--nms_thresh', type=float, default=0.7, help='thresh for NMS')
 
     parser.add_argument('--device', type=str, default='0', help='cuda device, i.e. 0 or 0,1,2,3 or cpu')
@@ -135,15 +101,13 @@ def get_args():
     
     parser.add_argument('--track_eval', type=bool, default=True, help='Use TrackEval to evaluate')
 
-    parser.add_argument('--cmc_method', type=str, default='orb', help='feature discriptor in camera motion compensation')
-
     """camera parameter"""
     parser.add_argument('--camera_parameter_folder', type=str, default='./tracker/cam_param_files', help='folder path of camera parameter files')
     
     """tensorrt options"""
     parser.add_argument('--trt', action='store_true', help='use tensorrt engine to detect and reid')
     
-    return parser.parse_args()
+    return parse_tracker_args(parser)
 
 def main(args):
     

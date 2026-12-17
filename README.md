@@ -2,13 +2,12 @@
 
 ## ❗❗Important Notes
 
-There has been a major update recently, and I **re-organized** all the codes for accuracy and readability. More importantly, **two new sota trackers are added** (ImproAssoc and TrackTrack), and **TensorRT** engine is supported!
+**v2.2** adds online BoostTrack++ and ARC-SORT and fixes several Kalman filters and association steps. See the [integration notes](docs/boosttrack-arcsort.md) and [tracker audit](docs/tracker-audit-v2.2.md) in Chinese.
 
-The new version is on **branch v2.1**:
-
-```bash 
+```bash
 git clone https://github.com/JackWoo0831/Yolov7-tracker.git
-git checkout v2.1  # change to v2.1 branch !!
+cd Yolov7-tracker
+git checkout v2.2
 ```
 
 🙌 ***The QQ Group is established and welcome to join!*** You can raise bugs, suggestions, or work together on interesting CV/AI projects in the QQ group!
@@ -68,6 +67,8 @@ and the tracker supports:
 - ImproAssoc ([CVPRW 2023](https://openaccess.thecvf.com/content/CVPR2023W/E2EAD/papers/Stadler_An_Improved_Association_Pipeline_for_Multi-Person_Tracking_CVPRW_2023_paper.pdf))
 - TrackTrack ([CVPR 2025](https://openaccess.thecvf.com/content/CVPR2025/html/Shim_Focusing_on_Tracks_for_Online_Multi-Object_Tracking_CVPR_2025_paper.html))
 - FastTracker ([arxiv 2508](https://arxiv.org/pdf/2508.14370))
+- BoostTrack++ ([arXiv](https://arxiv.org/abs/2408.13003), [GitHub](https://github.com/vukasin-stanojevic/BoostTrack))
+- ARC-SORT ([arXiv](https://arxiv.org/abs/2610.22306), [GitHub](https://github.com/Athlitix/arcsort))
 
 and the reid model supports:
 
@@ -224,7 +225,7 @@ python tracker/track.py --dataset ${dataset name, related with the yaml file} --
 
 As of v2.2, omit `--kalman_format` to use the default motion model for each tracker. See the [tracker audit and regression tests (Chinese)](docs/tracker-audit-v2.2.md).
 
-`--reid` enables appearance features for ByteTrack, BoT-SORT, OC-SORT, ImproAssoc and TrackTrack. DeepSORT and StrongSORT always use ReID.
+`--reid` enables appearance features for ByteTrack, BoT-SORT, OC-SORT, ImproAssoc, TrackTrack, BoostTrack++ and ARC-SORT. DeepSORT and StrongSORT always use ReID.
 
 `--reid_model`: Which model to use: Refer to `REID_MODEL_DICT` in `tracker/trackers/reid_models/engine.py` to select
 
@@ -263,6 +264,15 @@ As of v2.2, omit `--kalman_format` to use the default motion model for each trac
 - TrackTrack: `python tracker/track.py --dataset visdrone_part --detector yolo_ultra --tracker tracktrack --kalman_format tracktrack --detector_model_path weights/yolov8l_VisDrone_35epochs_20230509.pt --save_images --nms_thresh 0.95 --reid`
 
 - FastTracker: `python tracker/track.py --dataset uavdt --detector yolo_ultra_v8 --tracker fasttrack --kalman_format byte --detector_model_path weights/yolov8l_UAVDT_60epochs_20230509.pt`
+
+BoostTrack++ and ARC-SORT work with both tracking scripts. ARC-SORT needs Python 3.10+ and `python -m pip install arcsort==0.1.1`. Replace the detector weights and video path with your own.
+
+```bash
+python tracker/track_demo.py --obj demo.mp4 --detector yolo_ultra --detector_model_path weights/best.pt --tracker boosttrackpp
+python tracker/track_demo.py --obj demo.mp4 --detector yolo_ultra --detector_model_path weights/best.pt --tracker arcsort
+```
+
+Both keep detections down to 0.1. Add `--reid` to use the project’s appearance model. BoostTrack++ uses ECC and a 0.6 high threshold (0.4 for MOT20). ARC-SORT defaults to sparse optical flow, SportsMOT and detection boxes. Use `--arcsort_preset dancetrack` or `--arcsort_output_box kalman` to change them. Both run online without offline post-processing.
 
 
 > **Important notes for UCMC Track:**
